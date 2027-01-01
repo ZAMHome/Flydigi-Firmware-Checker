@@ -251,6 +251,14 @@ class FirmwareChecker:
                     "--data-binary", body, "--write-out", "\n__HTTP_STATUS__:%{http_code}", url]
                 result = subprocess.run(command, capture_output=True, text=True,
                     encoding="utf-8", errors="replace", timeout=15)
+                error_text = (result.stderr or "") + "\n" + (result.stdout or "")
+                if result.returncode != 0 and (
+                    "CRYPT_E_REVOCATION_OFFLINE" in error_text
+                    or "0x80092013" in error_text.upper()
+                ):
+                    retry_command = [curl, "--ssl-no-revoke", *command[1:]]
+                    result = subprocess.run(retry_command, capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", timeout=15)
                 raw, http_status = result.stdout, "?"
                 marker = "\n__HTTP_STATUS__:"
                 if marker in raw:
