@@ -6,13 +6,14 @@ import json
 import itertools
 import shutil
 import subprocess
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse, unquote
+import os
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 
 API_URL = "https://space_station.flydigi.com/api/Update/firmware"
 TEST_API_URL = "https://testapi.flydigi.com/pc/Update/firmware"
-API_URLS = (API_URL, TEST_API_URL, "http://api.flydigi.com//android/v3/Firmwares/")
+API_URLS = (API_URL, TEST_API_URL)
 TEST_DEFAULTS = {
     "device_code": "k6", "device_id": "149", "app_version": "5.1.0.12",
     "main_chip": "9.0.9.2", "dongle_chip": "", "screen_chip": "0.1.4.1",
@@ -94,8 +95,13 @@ class FirmwareChecker:
         actions.pack(fill="x", pady=(0, 10))
         self.send_btn = ttk.Button(actions, text="Отправить запрос", command=self.send_request)
         self.send_btn.pack(side="left")
+        self.firmware_btn = ttk.Button(
+            actions, text="Скачать найденные прошивки",
+            command=self.show_firmware_window, state="disabled")
+        self.firmware_btn.pack(side="left", padx=8)
         self.probe_btn = ttk.Button(actions, text="Автоперебор вариантов", command=self.auto_probe)
         self.probe_btn.pack(side="left", padx=8)
+        self.last_response = None
         ttk.Button(actions, text="Очистить", command=self.clear_output).pack(side="left", padx=4)
         ttk.Button(actions, text="Копировать ответ", command=self.copy_output).pack(side="left")
 
@@ -156,6 +162,8 @@ class FirmwareChecker:
             messagebox.showerror("curl не найден", "Установите curl и повторите запуск.")
             return
 
+        self.last_response = None
+        self.firmware_btn.configure(state="disabled")
         self.send_btn.configure(state="disabled")
         self.status_var.set("Отправка запроса…")
         self.output.delete("1.0", "end")
@@ -197,6 +205,9 @@ class FirmwareChecker:
 
             try:
                 parsed = json.loads(raw)
+                self.last_response = parsed
+                self.firmware_btn.configure(
+                    state="normal" if self._collect_firmware_records(parsed) else "disabled")
                 pretty = json.dumps(parsed, ensure_ascii=False, indent=2)
                 summary = self._firmware_summary(parsed)
                 if summary:
@@ -342,6 +353,117 @@ class FirmwareChecker:
         finally:
             self.send_btn.configure(state="normal")
             self.probe_btn.configure(state="normal")
+
+    @staticmethod
+    def _collect_firmware_records(data):
+        """Extract downloadable firmware entries from the modern API response."""
+        if not isinstance(data, dict):
+            return []
+        payload = data.get("data")
+        if not isinstance(payload, dict):
+            return []
+        chips = payload.get("chip_list")
+        if not isinstance(chips, dict):
+            return []
+        labels = {
+            "main_chip": "Основная прошивка",
+            "dongle_chip": "Приёмник",
+            "screen_chip": "Экран",
+            "si_chip": "SI",
+            "rf_chip": "RF",
+        }
+        records = []
+        for key in ("main_chip", "dongle_chip", "screen_chip", "si_chip", "rf_chip"):
+            item = chips.get(key)
+            if not isinstance(item, dict):
+                continue
+            version = item.get("version")
+            url = item.get("url")
+            if not version and not url:
+                continue
+            records.append({
+                "key": key, "name": labels.get(key, key),
+                "version": str(version or "—"), "url": str(url or ""),
+                "info": str(item.get("info") or ""),
+                "min_app_version": str(item.get("min_app_version") or ""),
+            })
+        return records
+
+    def show_firmware_window(self):
+        records = self._collect_firmware_records(self.last_response)
+        if not records:
+            messagebox.showinfo("Прошивки", "В последнем ответе нет найденных прошивок.")
+            return
+        window = tk.Toplevel(self.root)
+        window.title("Найденные прошивки")
+        window.geometry("780x520")
+        window.minsize(580, 320)
+        container = ttk.Frame(window, padding=12)
+        container.pack(fill="both", expand=True)
+        ttk.Label(container, text=f"Найдено компонентов: {len(records)}",
+                  font=("TkDefaultFont", 12, "bold")).pack(anchor="w", pady=(0, 10))
+        canvas = tk.Canvas(container, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
+        rows = ttk.Frame(canvas)
+        rows.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=rows, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        for item in records:
+            row = ttk.Frame(rows, padding=(5, 9))
+            row.pack(fill="x", expand=True)
+            heading = ttk.Frame(row)
+            heading.pack(fill="x")
+            ttk.Label(heading, text=f"{item['name']}  ·  {item['version']}",
+                      font=("TkDefaultFont", 10, "bold")).pack(side="left", anchor="w")
+            if item["url"]:
+                ttk.Button(heading, text="Скачать",
+                           command=lambda u=item["url"], v=item["version"]: self._download_firmware(u, v)
+                           ).pack(side="right", padx=(8, 0))
+            else:
+                ttk.Label(heading, text="Ссылка отсутствует", foreground="#888").pack(side="right")
+            if item["info"]:
+                ttk.Label(row, text=item["info"], wraplength=690,
+                          foreground="#666", justify="left").pack(anchor="w", pady=(5, 0))
+            if item["min_app_version"]:
+                ttk.Label(row, text=f"Минимальная версия приложения: {item['min_app_version']}",
+                          foreground="#777").pack(anchor="w", pady=(3, 0))
+            ttk.Separator(rows, orient="horizontal").pack(fill="x")
+
+    def _download_firmware(self, url, version):
+        if not url.lower().startswith(("https://", "http://")):
+            messagebox.showerror("Некорректная ссылка", "Ссылка на прошивку не является HTTP(S)-адресом.")
+            return
+        filename = unquote(os.path.basename(urlparse(url).path)) or f"firmware_{version}.bin"
+        destination = filedialog.asksaveasfilename(
+            parent=self.root, title="Сохранить прошивку", initialfile=filename)
+        if not destination:
+            return
+        curl = shutil.which("curl")
+        if not curl:
+            messagebox.showerror("curl не найден", "Установите curl и повторите запуск.")
+            return
+        command = [curl, "--fail", "--location", "--show-error", "--silent",
+                   "--connect-timeout", "20", "--max-time", "600",
+                   "--output", destination, url]
+        try:
+            result = subprocess.run(command, capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=610)
+            error_text = (result.stderr or "") + "\n" + (result.stdout or "")
+            if os.name == "nt" and result.returncode != 0 and (
+                "CRYPT_E_REVOCATION_OFFLINE" in error_text
+                or "0x80092013" in error_text.upper()
+            ):
+                result = subprocess.run([curl, "--ssl-no-revoke", *command[1:]],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=610)
+            if result.returncode != 0:
+                raise RuntimeError(result.stderr.strip() or f"curl exit code {result.returncode}")
+            messagebox.showinfo("Загрузка завершена",
+                                f"Прошивка {version} сохранена:\n{destination}")
+        except Exception as exc:
+            messagebox.showerror("Ошибка загрузки", str(exc))
 
     @staticmethod
     def _firmware_summary(data):
