@@ -122,6 +122,15 @@ class FirmwareChecker:
             data.pop("app_version", None)
         return url, data
 
+    @staticmethod
+    def _api_extra_headers(url, data):
+        """The test API requires appversion as an HTTP header, separately from JSON app_version."""
+        if url.rstrip("/") == TEST_API_URL:
+            version = data.get("app_version") or data.get("appversion")
+            if version:
+                return [f"appversion: {version}"]
+        return []
+
     def send_request(self):
         try:
             url, data = self._payload()
@@ -153,6 +162,8 @@ class FirmwareChecker:
             "--request", "POST",
             "--header", f"Content-Type: {content_type}",
             "--header", "Accept: application/json, text/plain, */*",
+            *[arg for header in self._api_extra_headers(url, data)
+              for arg in ("--header", header)],
             "--data-binary", body,
             "--write-out", "\n__HTTP_STATUS__:%{http_code}",
             url,
@@ -183,7 +194,9 @@ class FirmwareChecker:
                 "ОТПРАВЛЕННЫЙ ЗАПРОС\n"
                 f"URL: {url}\n"
                 f"Content-Type: {content_type}\n"
-                "Тело запроса:\n"
+                + ("Дополнительные заголовки:\n" + "\n".join(self._api_extra_headers(url, data)) + "\n"
+                   if self._api_extra_headers(url, data) else "")
+                + "Тело запроса:\n"
                 + (json.dumps(data, ensure_ascii=False, indent=2)
                    if self.format_var.get() == "JSON" else body)
                 + "\n\n" + "=" * 60 + "\n\n"
@@ -257,6 +270,8 @@ class FirmwareChecker:
                     "--connect-timeout", "6", "--max-time", "12",
                     "--request", "POST", "--header", f"Content-Type: {content_type}",
                     "--header", "Accept: application/json, text/plain, */*",
+                    *[arg for header in self._api_extra_headers(url, data)
+                      for arg in ("--header", header)],
                     "--data-binary", body, "--write-out", "\n__HTTP_STATUS__:%{http_code}", url]
                 result = subprocess.run(command, capture_output=True, text=True,
                     encoding="utf-8", errors="replace", timeout=15)
