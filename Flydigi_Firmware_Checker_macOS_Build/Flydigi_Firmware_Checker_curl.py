@@ -113,6 +113,9 @@ class FirmwareChecker:
                   text="Запрос отправляется системным curl. Проверка TLS-сертификата не отключается.",
                   foreground="#777", wraplength=800).pack(anchor="w", pady=(8, 0))
 
+        ttk.Label(outer, text="Привет от ZAMHome ✌",
+                  foreground="#888").pack(anchor="e", pady=(6, 0))
+
     def _payload(self):
         data = {k: v.get().strip() for k, v in self.vars.items()}
         if not data["device_code"] or not data["device_id"]:
