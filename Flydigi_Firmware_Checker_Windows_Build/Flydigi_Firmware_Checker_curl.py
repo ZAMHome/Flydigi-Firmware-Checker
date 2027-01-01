@@ -69,13 +69,7 @@ class FirmwareChecker:
 
         options = ttk.Frame(outer)
         options.pack(fill="x", pady=(0, 10))
-        ttk.Label(options, text="Имя поля версии приложения:").pack(side="left")
-        self.app_field_var = tk.StringVar(value="app_version")
-        ttk.Combobox(
-            options, textvariable=self.app_field_var,
-            values=("app_version", "appversion"),
-            state="readonly", width=15
-        ).pack(side="left", padx=(8, 18))
+        ttk.Label(options, text="Имя поля версии приложения выбирается автоматически по адресу API.").pack(side="left", padx=(0, 18))
         ttk.Label(options, text="Формат тела запроса:").pack(side="left")
         self.format_var = tk.StringVar(value="JSON")
         ttk.Combobox(options, textvariable=self.format_var,
@@ -116,8 +110,14 @@ class FirmwareChecker:
         if not url.startswith("https://"):
             raise ValueError("Адрес API должен начинаться с https://.")
 
-        # Use the exact field name selected in the interface.
-        data[self.app_field_var.get()] = data.pop("app_version")
+        # The test API expects appversion; the production API expects app_version.
+        app_version = data.pop("app_version")
+        app_field = (
+            "appversion"
+            if url.rstrip("/").lower() == TEST_API_URL.rstrip("/").lower()
+            else "app_version"
+        )
+        data[app_field] = app_version
         return url, data
 
     def send_request(self):
