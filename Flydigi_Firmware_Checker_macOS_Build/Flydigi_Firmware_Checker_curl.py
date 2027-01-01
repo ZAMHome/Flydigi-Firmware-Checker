@@ -55,8 +55,8 @@ class FirmwareChecker:
     def __init__(self, root):
         self.root = root
         root.title("Flydigi Firmware Checker")
-        root.geometry("850x820")
-        root.minsize(680, 650)
+        root.geometry("900x940")
+        root.minsize(700, 720)
         self.vars = {}
         self._build()
         self._on_api_url_selected()
@@ -352,6 +352,8 @@ class FirmwareChecker:
             messagebox.showerror("Ошибка загрузки", str(exc))
 
     def send_request(self):
+        self.last_response = None
+        self.firmware_btn.configure(state="disabled")
         if self.mode_var.get().startswith("Старый API"):
             self._send_legacy_request()
             return
