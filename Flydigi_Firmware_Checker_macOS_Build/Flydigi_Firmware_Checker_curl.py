@@ -38,8 +38,14 @@ class FirmwareChecker:
         self._on_api_url_selected()
 
     def _build(self):
+        # Reserve a fixed footer at the bottom of the window.
+        footer = ttk.Frame(self.root, padding=(16, 0, 16, 8))
+        footer.pack(side="bottom", fill="x")
+        ttk.Label(footer, text="Привет от ZAMHome ✌",
+                  foreground="#888").pack(side="right")
+
         outer = ttk.Frame(self.root, padding=16)
-        outer.pack(fill="both", expand=True)
+        outer.pack(side="top", fill="both", expand=True)
 
         ttk.Label(outer, text="Flydigi Firmware Checker",
                   font=("TkDefaultFont", 17, "bold")).pack(anchor="w")
@@ -113,8 +119,6 @@ class FirmwareChecker:
                   text="Запрос отправляется системным curl. Проверка TLS-сертификата не отключается.",
                   foreground="#777", wraplength=800).pack(anchor="w", pady=(8, 0))
 
-        ttk.Label(outer, text="Привет от ZAMHome ✌",
-                  foreground="#888").pack(anchor="e", pady=(6, 0))
 
     def _payload(self):
         data = {k: v.get().strip() for k, v in self.vars.items()}
