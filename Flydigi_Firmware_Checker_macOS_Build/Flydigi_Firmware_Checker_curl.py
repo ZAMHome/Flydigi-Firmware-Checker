@@ -9,10 +9,37 @@ import subprocess
 from urllib.parse import urlencode
 import tkinter as tk
 from tkinter import ttk, messagebox
+from urllib.parse import urlparse, unquote
 
 API_URL = "https://space_station.flydigi.com/api/Update/firmware"
 TEST_API_URL = "https://testapi.flydigi.com/pc/Update/firmware"
 API_URLS = (API_URL, TEST_API_URL)
+
+LEGACY_API_BASE = "http://api.flydigi.com//android/v3/Firmwares/"
+LEGACY_PROFILES = {
+    "Vader 4 Pro — основная": ("F4", "ch573", "ru", "6.9.3.0"),
+    "Vader 4 Pro — приёмник": ("F4DONGLE", "ch571", "ru", "0.4.5.6"),
+    "Apex 3 — основная": ("k1", "ch573", "ru", "6.4.6.3"),
+    "Apex 3 — приёмник": ("DONGLE", "ch571", "ru", "1.0.2.8"),
+    "Apex 3 — курки": ("K1TRIGGER", "ch573", "ru", "2.1.9"),
+    "Apex 4 — основная": ("k2", "ch573", "ru", "6.8.2.8"),
+    "Apex 4 — приёмник": ("K2DONGLE", "ch571", "ru", "0.4.1.5"),
+    "Apex 4 — экран": ("K2LCD", "ch573", "ru", "0.1.2.0"),
+    "Apex 4 Black Myth — экран": ("K2LCD", "ch573", "ru", "0.2.0.3"),
+    "Apex 4 — курки": ("K2TRIGGER", "ch573", "ru", "3.0.9"),
+    "Vader 3 / 3 Pro — основная": ("F3", "ch573", "ru", "6.7.4.9"),
+    "Vader 3 / 3 Pro — приёмник": ("F3DONGLE", "ch571", "ru", "0.4.1.7"),
+    "Vader 3 / 3 Pro — SI": ("F3SI", "kaizhi", "cn", "3.0.2"),
+    "DireWolf 1 — основная": ("fp1", "ch573", "ru", "6.5.2.7"),
+    "DireWolf 1 — приёмник": ("FP1DONGLE", "ch571", "ru", "2.0.0.9"),
+    "DireWolf 2 — основная": ("fp2", "ch573", "ru", "5.1.1.1"),
+    "DireWolf 2 — приёмник": ("FP1DONGLE", "ch571", "ru", "2.0.0.9"),
+}
+TEST_DEFAULTS = {
+    "device_code": "k6", "device_id": "149", "app_version": "5.1.0.12",
+    "main_chip": "9.0.9.2", "dongle_chip": "", "screen_chip": "0.1.4.1",
+    "si_chip": "0.1.0.9", "rf_chip": "1.0.6.6",
+}
 FIELDS = [
     ("device_code", "Код устройства", "F5"),
     ("device_id", "ID устройства", "130"),
@@ -32,6 +59,7 @@ class FirmwareChecker:
         root.minsize(680, 650)
         self.vars = {}
         self._build()
+        self._on_api_url_selected()
 
     def _build(self):
         outer = ttk.Frame(self.root, padding=16)
@@ -49,6 +77,22 @@ class FirmwareChecker:
             endpoint, textvariable=self.url_var,
             values=API_URLS, state="normal"
         ).pack(fill="x")
+        self.url_combo = endpoint.winfo_children()[-1]
+        self.url_combo.bind("<<ComboboxSelected>>", self._on_api_url_selected)
+        ttk.Label(endpoint, text="Режим API:").pack(anchor="w", pady=(8, 2))
+        self.mode_var = tk.StringVar(value="Современный API (POST)")
+        ttk.Combobox(endpoint, textvariable=self.mode_var,
+                     values=("Современный API (POST)", "Старый API (GET)"),
+                     state="readonly").pack(fill="x")
+        ttk.Label(endpoint, text="Профиль старого устройства:").pack(anchor="w", pady=(8, 2))
+        self.legacy_profile_var = tk.StringVar(value="Vader 4 Pro — основная")
+        ttk.Combobox(endpoint, textvariable=self.legacy_profile_var,
+                     values=tuple(LEGACY_PROFILES), state="readonly").pack(fill="x")
+        ttk.Label(endpoint, text="Список прошивок старого API:").pack(anchor="w", pady=(8, 2))
+        self.legacy_endpoint_var = tk.StringVar(value="pcNew — новые прошивки")
+        ttk.Combobox(endpoint, textvariable=self.legacy_endpoint_var,
+                     values=("pcNew — новые прошивки", "pcOld — новые и старые"),
+                     state="readonly").pack(fill="x")
         ttk.Label(
             endpoint, text="Выберите сервер из списка или введите собственный HTTPS-адрес",
             foreground="#777"
@@ -86,6 +130,11 @@ class FirmwareChecker:
         actions.pack(fill="x", pady=(0, 10))
         self.send_btn = ttk.Button(actions, text="Отправить запрос", command=self.send_request)
         self.send_btn.pack(side="left")
+        self.firmware_btn = ttk.Button(actions, text="Окно найденных прошивок",
+                                       command=self.show_firmware_window, state="disabled")
+        self.firmware_btn.pack(side="left", padx=8)
+        self.last_response = None
+        self.last_response_source = None
         self.probe_btn = ttk.Button(actions, text="Автоперебор вариантов", command=self.auto_probe)
         self.probe_btn.pack(side="left", padx=8)
         ttk.Button(actions, text="Очистить", command=self.clear_output).pack(side="left", padx=4)
@@ -131,7 +180,181 @@ class FirmwareChecker:
                 return [f"appversion: {version}"]
         return []
 
+
+    def _on_api_url_selected(self, _event=None):
+        if self.url_var.get().strip().rstrip("/") == TEST_API_URL:
+            for key, value in TEST_DEFAULTS.items():
+                self.vars[key].set(value)
+
+    def _legacy_request_url(self):
+        profile_name = self.legacy_profile_var.get()
+        if profile_name not in LEGACY_PROFILES:
+            raise ValueError("Выберите профиль старого устройства.")
+        device_type, cpu_name, language, current_version = LEGACY_PROFILES[profile_name]
+        endpoint = "pcOld" if self.legacy_endpoint_var.get().startswith("pcOld") else "pcNew"
+        query = urlencode({
+            "type": device_type, "cpuName": cpu_name, "lang": language,
+            "appVersion": "3.4.1.9", "currentVersion": current_version,
+        })
+        return LEGACY_API_BASE + endpoint + "?" + query
+
+    def _send_legacy_request(self):
+        try:
+            url = self._legacy_request_url()
+        except ValueError as exc:
+            messagebox.showwarning("Проверьте параметры", str(exc))
+            return
+        curl = shutil.which("curl")
+        if not curl:
+            messagebox.showerror("curl не найден", "Установите curl и повторите запуск.")
+            return
+        self.send_btn.configure(state="disabled")
+        self.status_var.set("Запрос старого API…")
+        self.output.delete("1.0", "end")
+        self.output.insert("1.0", "Ожидание ответа старого API…")
+        self.root.update_idletasks()
+        command = [
+            curl, "--silent", "--show-error", "--location",
+            "--connect-timeout", "15", "--max-time", "40",
+            "--header", "Accept: application/json, text/plain, */*",
+            "--write-out", "\n__HTTP_STATUS__:%{http_code}", url,
+        ]
+        try:
+            result = subprocess.run(command, capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=45)
+            raw, status = result.stdout, "неизвестен"
+            marker = "\n__HTTP_STATUS__:"
+            if marker in raw:
+                raw, status = raw.rsplit(marker, 1)
+                status = status.strip()
+            if result.returncode != 0:
+                raise RuntimeError(result.stderr.strip() or raw.strip()
+                                   or f"curl exit code {result.returncode}")
+            try:
+                parsed = json.loads(raw)
+                pretty = json.dumps(parsed, ensure_ascii=False, indent=2)
+            except json.JSONDecodeError:
+                parsed = None
+                pretty = raw.strip() or "(Пустой ответ; ответ не является JSON)"
+            self.last_response = parsed
+            self.last_response_source = "legacy"
+            self.firmware_btn.configure(state="normal" if parsed is not None else "disabled")
+            self.output.delete("1.0", "end")
+            self.output.insert("1.0",
+                "ОТПРАВЛЕННЫЙ ЗАПРОС\nМетод: GET\n"
+                f"Профиль: {self.legacy_profile_var.get()}\n"
+                f"URL: {url}\n\nОТВЕТ СЕРВЕРА\n{pretty}")
+            self.status_var.set(f"HTTP {status} · Ответ старого API получен")
+        except Exception as exc:
+            self.output.delete("1.0", "end")
+            self.output.insert("1.0", f"Ошибка запроса старого API:\n{exc}")
+            self.status_var.set("Запрос не выполнен")
+        finally:
+            self.send_btn.configure(state="normal")
+
+    @staticmethod
+    def _collect_firmware_records(value, path=""):
+        records = []
+        if isinstance(value, dict):
+            version = value.get("version") or value.get("firmwareVersion") or value.get("firmware_version")
+            url = (value.get("url") or value.get("downloadUrl") or value.get("download_url")
+                   or value.get("fileUrl") or value.get("file_url"))
+            if version is not None or url:
+                name = (value.get("name") or value.get("title") or value.get("type")
+                        or value.get("chip") or path or "Прошивка")
+                info = value.get("info") or value.get("description") or value.get("remark") or ""
+                records.append({
+                    "name": str(name), "version": str(version or "—"),
+                    "url": str(url or ""), "info": str(info),
+                })
+            for key, child in value.items():
+                if isinstance(child, (dict, list)):
+                    records.extend(FirmwareChecker._collect_firmware_records(
+                        child, f"{path} / {key}" if path else str(key)))
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                records.extend(FirmwareChecker._collect_firmware_records(child, path or f"Запись {index + 1}"))
+        unique, seen = [], set()
+        for item in records:
+            identity = (item["version"], item["url"], item["name"])
+            if identity not in seen:
+                seen.add(identity)
+                unique.append(item)
+        return unique
+
+    def show_firmware_window(self):
+        if not isinstance(self.last_response, (dict, list)):
+            messagebox.showinfo("Прошивки", "Сначала получите JSON-ответ API.")
+            return
+        records = self._collect_firmware_records(self.last_response)
+        window = tk.Toplevel(self.root)
+        window.title("Найденные прошивки")
+        window.geometry("760x480")
+        window.minsize(560, 300)
+        container = ttk.Frame(window, padding=12)
+        container.pack(fill="both", expand=True)
+        ttk.Label(container, text=f"Найдено записей: {len(records)}",
+                  font=("TkDefaultFont", 12, "bold")).pack(anchor="w", pady=(0, 8))
+        canvas = tk.Canvas(container, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
+        rows = ttk.Frame(canvas)
+        rows.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=rows, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        if not records:
+            ttk.Label(rows, text="В ответе не удалось распознать записи с версией и ссылкой.\n"
+                      "Проверьте полный JSON в основном окне.").pack(anchor="w", pady=12)
+        for index, item in enumerate(records):
+            row = ttk.Frame(rows, padding=(4, 7))
+            row.pack(fill="x", expand=True)
+            ttk.Label(row, text=item["name"], width=28).grid(row=0, column=0, sticky="w")
+            ttk.Label(row, text=item["version"], width=16).grid(row=0, column=1, sticky="w")
+            if item["url"]:
+                ttk.Button(row, text="Скачать",
+                           command=lambda u=item["url"], v=item["version"]: self._download_firmware(u, v)
+                           ).grid(row=0, column=2, padx=8)
+            else:
+                ttk.Label(row, text="Ссылка отсутствует", foreground="#888").grid(row=0, column=2, padx=8)
+            if item["info"]:
+                ttk.Label(row, text=item["info"], wraplength=650,
+                          foreground="#777").grid(row=1, column=0, columnspan=3, sticky="w", pady=(3, 0))
+            ttk.Separator(rows, orient="horizontal").pack(fill="x")
+
+    def _download_firmware(self, url, version):
+        from tkinter import filedialog
+        from urllib.parse import urlparse, unquote
+        import os
+        if not url.lower().startswith(("https://", "http://")):
+            messagebox.showerror("Некорректная ссылка", "Ссылка на прошивку не является HTTP(S)-адресом.")
+            return
+        filename = unquote(os.path.basename(urlparse(url).path)) or f"firmware_{version}.bin"
+        destination = filedialog.asksaveasfilename(
+            parent=self.root, title="Сохранить прошивку", initialfile=filename)
+        if not destination:
+            return
+        curl = shutil.which("curl")
+        if not curl:
+            messagebox.showerror("curl не найден", "Установите curl и повторите запуск.")
+            return
+        try:
+            result = subprocess.run(
+                [curl, "--fail", "--location", "--show-error", "--silent",
+                 "--connect-timeout", "20", "--max-time", "600",
+                 "--output", destination, url],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=610)
+            if result.returncode != 0:
+                raise RuntimeError(result.stderr.strip() or f"curl exit code {result.returncode}")
+            messagebox.showinfo("Загрузка завершена", f"Прошивка {version} сохранена:\n{destination}")
+        except Exception as exc:
+            messagebox.showerror("Ошибка загрузки", str(exc))
+
     def send_request(self):
+        if self.mode_var.get().startswith("Старый API"):
+            self._send_legacy_request()
+            return
         try:
             url, data = self._payload()
         except ValueError as e:
@@ -183,6 +406,9 @@ class FirmwareChecker:
 
             try:
                 parsed = json.loads(raw)
+                self.last_response = parsed
+                self.last_response_source = "modern"
+                self.firmware_btn.configure(state="normal" if isinstance(parsed, (dict, list)) else "disabled")
                 pretty = json.dumps(parsed, ensure_ascii=False, indent=2)
                 summary = self._firmware_summary(parsed)
                 if summary:
