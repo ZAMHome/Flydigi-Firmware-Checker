@@ -5,6 +5,7 @@
 import json
 import shutil
 import subprocess
+from urllib.parse import urlencode, urlsplit
 import tkinter as tk
 from tkinter import ttk, messagebox
 
