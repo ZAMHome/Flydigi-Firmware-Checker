@@ -3,7 +3,6 @@
 """Flydigi Firmware Checker — macOS/Windows GUI using curl for verified HTTPS."""
 
 import json
-import itertools
 import shutil
 import subprocess
 from urllib.parse import urlencode, urlparse, unquote
@@ -83,11 +82,6 @@ class FirmwareChecker:
                      values=("JSON", "Form URL Encoded"),
                      state="readonly", width=20).pack(side="left", padx=8)
         ttk.Label(options, text="Метод: POST · HTTPS-проверка включена").pack(side="left", padx=10)
-        self.omit_app_version_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(
-            outer, text="Не отправлять app_version (экспериментальный режим)",
-            variable=self.omit_app_version_var
-        ).pack(anchor="w", pady=(0, 10))
 
         actions = ttk.Frame(outer)
         actions.pack(fill="x", pady=(0, 10))
@@ -97,8 +91,6 @@ class FirmwareChecker:
             actions, text="Скачать найденные прошивки",
             command=self.show_firmware_window, state="disabled")
         self.firmware_btn.pack(side="left", padx=8)
-        self.probe_btn = ttk.Button(actions, text="Автоперебор вариантов", command=self.auto_probe)
-        self.probe_btn.pack(side="left", padx=8)
         self.last_response = None
         ttk.Button(actions, text="Очистить", command=self.clear_output).pack(side="left", padx=4)
         ttk.Button(actions, text="Копировать ответ", command=self.copy_output).pack(side="left")
@@ -129,9 +121,6 @@ class FirmwareChecker:
         if not url.startswith("https://"):
             raise ValueError("Адрес API должен начинаться с https://.")
 
-        # Experimental mode: omit app_version completely from the POST body.
-        if self.omit_app_version_var.get():
-            data.pop("app_version", None)
         return url, data
 
     @staticmethod
@@ -242,124 +231,6 @@ class FirmwareChecker:
             self.status_var.set("Запрос не выполнен")
         finally:
             self.send_btn.configure(state="normal")
-
-    def auto_probe(self):
-        """Перебор вариантов запроса только для тестового API."""
-        url = self.url_var.get().strip()
-        if url != TEST_API_URL:
-            messagebox.showwarning("Автоперебор ограничен тестовым API",
-                "Автоперебор разрешён только для точного адреса testapi.flydigi.com.")
-            return
-        try:
-            _, original = self._payload()
-            device_id = original["device_id"]
-            if not device_id.isdigit():
-                raise ValueError("device_id должен содержать только цифры.")
-        except ValueError as e:
-            messagebox.showwarning("Проверьте параметры", str(e))
-            return
-        app_key_options = ("app_version", "appversion") if "app_version" in original else ("без версии",)
-        total = len(app_key_options) * 2 * 2 * 2 * 2
-        if not messagebox.askyesno("Подтвердите автоперебор",
-                f"Будет отправлено до {total} POST-запросов на тестовый API. Продолжить?"):
-            return
-        curl = shutil.which("curl")
-        if not curl:
-            messagebox.showerror("curl не найден", "Установите curl и повторите запуск.")
-            return
-
-        self.send_btn.configure(state="disabled")
-        self.probe_btn.configure(state="disabled")
-        self.output.delete("1.0", "end")
-        reports, successes = [], []
-        variants = itertools.product(
-            app_key_options, ("number", "string"),
-            ("original", "lower"), ("omit_dongle", "keep_dongle"),
-            ("JSON", "Form URL Encoded"))
-        try:
-            for index, (app_key, id_type, code_case, dongle_mode, encoding) in enumerate(variants, 1):
-                data = dict(original)
-                app_value = data.pop("app_version", None)
-                if app_key != "без версии":
-                    data[app_key] = app_value
-                data["device_id"] = int(device_id) if id_type == "number" else device_id
-                if code_case == "lower":
-                    data["device_code"] = data["device_code"].lower()
-                if dongle_mode == "omit_dongle":
-                    data.pop("dongle_chip", None)
-                if encoding == "JSON":
-                    body, content_type = json.dumps(data, ensure_ascii=False), "application/json"
-                else:
-                    body = urlencode({k: str(v) for k, v in data.items()})
-                    content_type = "application/x-www-form-urlencoded"
-
-                self.status_var.set(f"Автоперебор: вариант {index}/{total}…")
-                self.output.delete("1.0", "end")
-                self.output.insert("1.0", "\n".join(reports[-10:]) or "Отправка вариантов…")
-                self.root.update_idletasks()
-                command = [
-                    curl, "--silent", "--show-error", "--location",
-                    "--connect-timeout", "6", "--max-time", "12",
-                    "--request", "POST", "--header", f"Content-Type: {content_type}",
-                    "--header", "Accept: application/json, text/plain, */*",
-                    *[arg for header in self._api_extra_headers(url, data)
-                      for arg in ("--header", header)],
-                    "--data-binary", body, "--write-out", "\n__HTTP_STATUS__:%{http_code}", url]
-                result = subprocess.run(command, capture_output=True, text=True,
-                    encoding="utf-8", errors="replace", timeout=15)
-                error_text = (result.stderr or "") + "\n" + (result.stdout or "")
-                if result.returncode != 0 and (
-                    "CRYPT_E_REVOCATION_OFFLINE" in error_text
-                    or "0x80092013" in error_text.upper()
-                ):
-                    retry_command = [curl, "--ssl-no-revoke", *command[1:]]
-                    result = subprocess.run(retry_command, capture_output=True, text=True,
-                        encoding="utf-8", errors="replace", timeout=15)
-                raw, http_status = result.stdout, "?"
-                marker = "\n__HTTP_STATUS__:"
-                if marker in raw:
-                    raw, http_status = raw.rsplit(marker, 1)
-                    http_status = http_status.strip()
-                try:
-                    parsed = json.loads(raw)
-                except (json.JSONDecodeError, TypeError):
-                    parsed = None
-                ok = (result.returncode == 0 and isinstance(parsed, dict)
-                    and parsed.get("code") == 0 and isinstance(parsed.get("data"), dict))
-                if isinstance(parsed, dict):
-                    detail = str(parsed.get("message", ""))
-                else:
-                    detail = (result.stderr or raw).strip().replace("\n", " ")[:160]
-                label = (f"#{index:02d} {encoding}; {app_key}; device_id={id_type}; "
-                    f"device_code={code_case}; dongle={dongle_mode}")
-                report = f"{'УСПЕХ' if ok else 'ошибка'} | HTTP {http_status} | {label}"
-                if detail and not ok:
-                    report += f" | {detail[:160]}"
-                reports.append(report)
-                if ok:
-                    successes.append((label, parsed))
-                self.output.delete("1.0", "end")
-                self.output.insert("1.0", "\n".join(reports))
-                self.output.see("end")
-                self.root.update_idletasks()
-
-            self.output.insert("end", "\n\n" + "=" * 65 + "\n")
-            if successes:
-                self.output.insert("end", f"УСПЕШНЫХ ВАРИАНТОВ: {len(successes)}\n")
-                for label, parsed in successes:
-                    self.output.insert("end", f"\n{label}\n")
-                    self.output.insert("end", (self._firmware_summary(parsed)
-                        or json.dumps(parsed, ensure_ascii=False, indent=2)) + "\n")
-                self.status_var.set(f"Автоперебор завершён · успехов: {len(successes)}")
-            else:
-                self.output.insert("end", "Успешных вариантов не найдено. Все ответы перечислены выше.\n")
-                self.status_var.set("Автоперебор завершён · успехов нет")
-        except Exception as e:
-            self.output.insert("end", f"\n\nОШИБКА АВТОПЕРЕБОРА: {e}\n")
-            self.status_var.set("Автоперебор прерван")
-        finally:
-            self.send_btn.configure(state="normal")
-            self.probe_btn.configure(state="normal")
 
     @staticmethod
     def _collect_firmware_records(data):
