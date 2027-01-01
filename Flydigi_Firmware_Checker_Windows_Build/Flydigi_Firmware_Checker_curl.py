@@ -97,7 +97,12 @@ class FirmwareChecker:
         url = self.url_var.get().strip()
         if not url.startswith("https://"):
             raise ValueError("Адрес API должен начинаться с https://.")
-        return url, data
+
+        # The test endpoint uses the legacy PHP POST field name.
+        is_test_api = urlsplit(url).hostname == "testapi.flydigi.com"
+        if is_test_api:
+            data["appversion"] = data.pop("app_version")
+        return url, data, is_test_api
 
     def send_request(self):
         try:
@@ -116,11 +121,15 @@ class FirmwareChecker:
         self.output.insert("1.0", "Ожидание ответа сервера…")
         self.root.update_idletasks()
 
-        if self.format_var.get() == "JSON":
+        # testapi.flydigi.com reads traditional POST fields and expects
+        # appversion (without underscore), so use form encoding there.
+        if is_test_api:
+            body = urlencode(data)
+            content_type = "application/x-www-form-urlencoded"
+        elif self.format_var.get() == "JSON":
             body = json.dumps(data, ensure_ascii=False)
             content_type = "application/json"
         else:
-            from urllib.parse import urlencode
             body = urlencode(data)
             content_type = "application/x-www-form-urlencoded"
 
