@@ -76,6 +76,11 @@ class FirmwareChecker:
                      values=("JSON", "Form URL Encoded"),
                      state="readonly", width=20).pack(side="left", padx=8)
         ttk.Label(options, text="Метод: POST · HTTPS-проверка включена").pack(side="left", padx=10)
+        self.omit_app_version_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            outer, text="Не отправлять app_version (экспериментальный режим)",
+            variable=self.omit_app_version_var
+        ).pack(anchor="w", pady=(0, 10))
 
         actions = ttk.Frame(outer)
         actions.pack(fill="x", pady=(0, 10))
@@ -112,7 +117,9 @@ class FirmwareChecker:
         if not url.startswith("https://"):
             raise ValueError("Адрес API должен начинаться с https://.")
 
-        # Both verified API examples use the app_version field.
+        # Experimental mode: omit app_version completely from the POST body.
+        if self.omit_app_version_var.get():
+            data.pop("app_version", None)
         return url, data
 
     def send_request(self):
@@ -229,7 +236,8 @@ class FirmwareChecker:
         except ValueError as e:
             messagebox.showwarning("Проверьте параметры", str(e))
             return
-        total = 32
+        app_key_options = ("app_version", "appversion") if "app_version" in original else ("без версии",)
+        total = len(app_key_options) * 2 * 2 * 2 * 2
         if not messagebox.askyesno("Подтвердите автоперебор",
                 f"Будет отправлено до {total} POST-запросов на тестовый API. Продолжить?"):
             return
@@ -243,14 +251,15 @@ class FirmwareChecker:
         self.output.delete("1.0", "end")
         reports, successes = [], []
         variants = itertools.product(
-            ("app_version", "appversion"), ("number", "string"),
+            app_key_options, ("number", "string"),
             ("original", "lower"), ("omit_dongle", "keep_dongle"),
             ("JSON", "Form URL Encoded"))
         try:
             for index, (app_key, id_type, code_case, dongle_mode, encoding) in enumerate(variants, 1):
                 data = dict(original)
-                app_value = data.pop("app_version")
-                data[app_key] = app_value
+                app_value = data.pop("app_version", None)
+                if app_key != "без версии":
+                    data[app_key] = app_value
                 data["device_id"] = int(device_id) if id_type == "number" else device_id
                 if code_case == "lower":
                     data["device_code"] = data["device_code"].lower()
