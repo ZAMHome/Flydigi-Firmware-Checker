@@ -196,13 +196,13 @@ class FirmwareChecker:
                 pretty = raw.strip() or "(Пустой ответ)"
 
             request_debug = (
-                "ОТПРАВЛЕННЫЙ ЗАПРОС\\n"
-                f"URL: {url}\\n"
-                f"Content-Type: {content_type}\\n"
-                "Тело запроса:\\n"
+                "ОТПРАВЛЕННЫЙ ЗАПРОС\n"
+                f"URL: {url}\n"
+                f"Content-Type: {content_type}\n"
+                "Тело запроса:\n"
                 + (json.dumps(data, ensure_ascii=False, indent=2)
                    if self.format_var.get() == "JSON" else body)
-                + "\\n\\n" + "=" * 60 + "\\n\\n"
+                + "\n\n" + "=" * 60 + "\n\n"
             )
             self.output.delete("1.0", "end")
             self.output.insert("1.0", request_debug + "ОТВЕТ СЕРВЕРА\\n" + pretty)
