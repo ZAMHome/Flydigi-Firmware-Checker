@@ -18,6 +18,7 @@ FIELDS = [
     ("app_version", "Версия приложения", "5.0.0"),
     ("main_chip", "Main chip", "7.2.2.0"),
     ("dongle_chip", "Dongle chip", "0.4.8.0"),
+    ("screen_chip", "Screen chip", "0.1.4.1"),
     ("si_chip", "SI chip", "3.6.0.0"),
     ("rf_chip", "RF chip", "1.0.4.0"),
 ]
@@ -224,7 +225,7 @@ class FirmwareChecker:
             "",
             "НАЙДЕННЫЕ ПРОШИВКИ",
         ]
-        for key in ("main_chip", "dongle_chip", "si_chip", "rf_chip"):
+        for key in ("main_chip", "dongle_chip", "screen_chip", "si_chip", "rf_chip"):
             item = chips.get(key)
             if not isinstance(item, dict):
                 continue
