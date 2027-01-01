@@ -16,18 +16,16 @@ TEST_API_URL = "https://testapi.flydigi.com/pc/Update/firmware"
 API_URLS = (API_URL, TEST_API_URL)
 TEST_DEFAULTS = {
     "device_code": "k6", "device_id": "149", "app_version": "5.1.0.12",
-    "main_chip": "9.0.9.2", "dongle_chip": "", "screen_chip": "0.1.4.1",
-    "si_chip": "0.1.0.9", "rf_chip": "1.0.6.6",
 }
 FIELDS = [
     ("device_code", "Код устройства", "F5"),
     ("device_id", "ID устройства", "130"),
     ("app_version", "Версия приложения", "5.0.0"),
-    ("main_chip", "Main chip", "7.2.2.0"),
-    ("dongle_chip", "Dongle chip", "0.4.8.0"),
-    ("screen_chip", "Screen chip", "0.1.4.1"),
-    ("si_chip", "SI chip", "3.6.0.0"),
-    ("rf_chip", "RF chip", "1.0.4.0"),
+    ("main_chip", "Main chip", ""),
+    ("dongle_chip", "Dongle chip", ""),
+    ("screen_chip", "Screen chip", ""),
+    ("si_chip", "SI chip", ""),
+    ("rf_chip", "RF chip", ""),
 ]
 
 class FirmwareChecker:
@@ -147,9 +145,18 @@ class FirmwareChecker:
 
 
     def _on_api_url_selected(self, _event=None):
-        if self.url_var.get().strip().rstrip("/") == TEST_API_URL:
-            for key, value in TEST_DEFAULTS.items():
-                self.vars[key].set(value)
+        selected_url = self.url_var.get().strip().rstrip("/")
+        if selected_url == TEST_API_URL:
+            defaults = TEST_DEFAULTS
+        elif selected_url == API_URL:
+            defaults = {key: default for key, _label, default in FIELDS}
+        else:
+            return
+
+        # Reset every field when switching between the two built-in servers.
+        # Only app version, device code and device ID have preset values.
+        for key, _label, _default in FIELDS:
+            self.vars[key].set(defaults.get(key, ""))
 
     def send_request(self):
         try:
