@@ -5,11 +5,13 @@
 import json
 import shutil
 import subprocess
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 import tkinter as tk
 from tkinter import ttk, messagebox
 
 API_URL = "https://space_station.flydigi.com/api/Update/firmware"
+TEST_API_URL = "https://testapi.flydigi.com/pc/Update/firmware"
+API_URLS = (API_URL, TEST_API_URL)
 FIELDS = [
     ("device_code", "Код устройства", "F5"),
     ("device_id", "ID устройства", "130"),
@@ -41,7 +43,14 @@ class FirmwareChecker:
         endpoint = ttk.LabelFrame(outer, text="Адрес API", padding=10)
         endpoint.pack(fill="x", pady=(0, 12))
         self.url_var = tk.StringVar(value=API_URL)
-        ttk.Entry(endpoint, textvariable=self.url_var).pack(fill="x")
+        ttk.Combobox(
+            endpoint, textvariable=self.url_var,
+            values=API_URLS, state="normal"
+        ).pack(fill="x")
+        ttk.Label(
+            endpoint, text="Выберите сервер из списка или введите собственный HTTPS-адрес",
+            foreground="#777"
+        ).pack(anchor="w", pady=(4, 0))
 
         fields = ttk.LabelFrame(outer, text="Параметры устройства", padding=10)
         fields.pack(fill="x", pady=(0, 12))
@@ -59,6 +68,13 @@ class FirmwareChecker:
 
         options = ttk.Frame(outer)
         options.pack(fill="x", pady=(0, 10))
+        ttk.Label(options, text="Имя поля версии приложения:").pack(side="left")
+        self.app_field_var = tk.StringVar(value="app_version")
+        ttk.Combobox(
+            options, textvariable=self.app_field_var,
+            values=("app_version", "appversion"),
+            state="readonly", width=15
+        ).pack(side="left", padx=(8, 18))
         ttk.Label(options, text="Формат тела запроса:").pack(side="left")
         self.format_var = tk.StringVar(value="JSON")
         ttk.Combobox(options, textvariable=self.format_var,
@@ -99,11 +115,9 @@ class FirmwareChecker:
         if not url.startswith("https://"):
             raise ValueError("Адрес API должен начинаться с https://.")
 
-        # The test endpoint uses the legacy PHP POST field name.
-        is_test_api = urlsplit(url).hostname == "testapi.flydigi.com"
-        if is_test_api:
-            data["appversion"] = data.pop("app_version")
-        return url, data, is_test_api
+        # Use the exact field name selected in the interface.
+        data[self.app_field_var.get()] = data.pop("app_version")
+        return url, data
 
     def send_request(self):
         try:
@@ -122,12 +136,7 @@ class FirmwareChecker:
         self.output.insert("1.0", "Ожидание ответа сервера…")
         self.root.update_idletasks()
 
-        # testapi.flydigi.com reads traditional POST fields and expects
-        # appversion (without underscore), so use form encoding there.
-        if is_test_api:
-            body = urlencode(data)
-            content_type = "application/x-www-form-urlencoded"
-        elif self.format_var.get() == "JSON":
+        if self.format_var.get() == "JSON":
             body = json.dumps(data, ensure_ascii=False)
             content_type = "application/json"
         else:
